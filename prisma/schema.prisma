@@ -1,0 +1,181 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  SME_OWNER
+  ADMIN
+}
+
+enum Sector {
+  RETAIL
+  MANUFACTURING
+  CONSTRUCTION
+  ICT_SERVICES
+  OTHER
+}
+
+enum Currency {
+  USD
+  ZIG
+}
+
+enum LicenseStatus {
+  PENDING_SETUP
+  COMPLIANT
+  EXPIRING_SOON
+  EXPIRED
+}
+
+enum NotificationMilestone {
+  DAYS_30
+  DAYS_14
+  DAYS_3
+  EXPIRED
+}
+
+enum NotificationStatus {
+  QUEUED
+  SENT
+  FAILED
+}
+
+model User {
+  id            String         @id @default(cuid())
+  email         String         @unique
+  passwordHash  String
+  name          String
+  role          UserRole       @default(SME_OWNER)
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  organizations Organization[]
+  documents     Document[]
+}
+
+model Organization {
+  id                  String                @id @default(cuid())
+  ownerId             String
+  owner               User                  @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  name                String
+  sector              Sector
+  cityCouncil         String
+  employeeCount       Int
+  annualTurnoverUsd   Decimal               @db.Decimal(14, 2)
+  whatsappNumber      String
+  onboardingCompleted Boolean               @default(false)
+  createdAt           DateTime              @default(now())
+  updatedAt           DateTime              @updatedAt
+  licenses            OrganizationLicense[]
+
+  @@index([ownerId])
+}
+
+model Agency {
+  id           String        @id @default(cuid())
+  code         String        @unique
+  name         String
+  description  String?       @db.Text
+  createdAt    DateTime      @default(now())
+  licenseTypes LicenseType[]
+}
+
+model LicenseType {
+  id                   String                @id @default(cuid())
+  agencyId             String
+  agency               Agency                @relation(fields: [agencyId], references: [id], onDelete: Cascade)
+  code                 String                @unique
+  name                 String
+  description          String?               @db.Text
+  renewalFrequencyDays Int
+  applicabilityRules   Json
+  requiredDocuments    Json
+  createdAt            DateTime              @default(now())
+  feeRules             FeeRule[]
+  orgLicenses          OrganizationLicense[]
+
+  @@index([agencyId])
+}
+
+model FeeRule {
+  id                     String      @id @default(cuid())
+  licenseTypeId          String
+  licenseType            LicenseType @relation(fields: [licenseTypeId], references: [id], onDelete: Cascade)
+  statutoryInstrumentRef String
+  effectiveFrom          DateTime
+  effectiveTo            DateTime?
+  currency               Currency    @default(USD)
+  formulaConfig          Json
+  latePenaltyConfig      Json
+  isActive               Boolean     @default(true)
+  createdAt              DateTime    @default(now())
+
+  @@index([licenseTypeId, isActive])
+}
+
+model ExchangeRate {
+  id           String   @id @default(cuid())
+  fromCurrency String   @default("USD")
+  toCurrency   String   @default("ZIG")
+  rate         Decimal  @db.Decimal(14, 4)
+  effectiveAt  DateTime @default(now())
+  createdAt    DateTime @default(now())
+
+  @@index([effectiveAt])
+}
+
+model OrganizationLicense {
+  id               String            @id @default(cuid())
+  organizationId   String
+  organization     Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  licenseTypeId    String
+  licenseType      LicenseType       @relation(fields: [licenseTypeId], references: [id], onDelete: Cascade)
+  status           LicenseStatus     @default(PENDING_SETUP)
+  expiresAt        DateTime?
+  lastRenewedAt    DateTime?
+  calculatedFeeUsd Decimal?          @db.Decimal(12, 2)
+  calculatedFeeZig Decimal?          @db.Decimal(14, 2)
+  createdAt        DateTime          @default(now())
+  updatedAt        DateTime          @updatedAt
+  documents        Document[]
+  notificationLogs NotificationLog[]
+
+  @@unique([organizationId, licenseTypeId])
+  @@index([organizationId, status])
+  @@index([expiresAt])
+}
+
+model Document {
+  id                    String              @id @default(cuid())
+  organizationLicenseId String
+  organizationLicense   OrganizationLicense @relation(fields: [organizationLicenseId], references: [id], onDelete: Cascade)
+  storageKey            String              @unique
+  originalFilename      String
+  mimeType              String
+  sizeBytes             Int
+  expiresAt             DateTime
+  uploadedById          String
+  uploadedBy            User                @relation(fields: [uploadedById], references: [id])
+  createdAt             DateTime            @default(now())
+
+  @@index([organizationLicenseId])
+}
+
+model NotificationLog {
+  id                    String                @id @default(cuid())
+  organizationLicenseId String
+  organizationLicense   OrganizationLicense   @relation(fields: [organizationLicenseId], references: [id], onDelete: Cascade)
+  milestone             NotificationMilestone
+  cycleExpiresAt        DateTime
+  channel               String                @default("WHATSAPP")
+  status                NotificationStatus    @default(QUEUED)
+  providerMessageId     String?
+  errorMessage          String?               @db.Text
+  sentAt                DateTime              @default(now())
+
+  @@unique([organizationLicenseId, milestone, cycleExpiresAt])
+}
